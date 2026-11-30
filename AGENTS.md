@@ -59,6 +59,15 @@
 /run inode 用满,sshd 和面板全部无响应(TCP 能连但不回数据),只有 ping 通。
 外部救不回来,只能从 Oracle Cloud 控制台重启。
 
+### v1.4.6 — 节点清单里一行坏数据不该让整份清单报废
+
+VPN Gate 的 CSV 里偶尔混进带裸引号的字段(某个描述里手滑打了个 ")。
+Go 的 csv 默认严格模式碰上这种行直接报错,整份清单解析失败——
+表现是「拉取失败(解析节点 CSV 失败: bare " in non-quoted-field)」,
+节点列表空掉,一个出口都开不出来。
+
+改成 `LazyQuotes`(裸引号当普通字符),并且逐行读:坏行跳过,好行照用。
+
 ### 自更新指向 fork
 
 `updateRepo` 从 `const` 改成 `var`，CI 注入 `-X main.updateRepo=${GITHUB_REPOSITORY}`，
