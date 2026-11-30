@@ -145,9 +145,29 @@ func parseNodeCSV(body string) ([]Node, error) {
 
 	r := csv.NewReader(strings.NewReader(strings.Join(kept, "\n")))
 	r.FieldsPerRecord = -1
-	records, err := r.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("解析节点 CSV 失败: %w", err)
+	// VPN Gate 的清单里偶尔混进带裸引号的字段(某个描述里手滑打了个 ")。
+	// 默认的严格解析碰上这种行会整份失败,一台机器就一个出口都开不出来，
+	// 而日志里只写"解析节点 CSV 失败",看不出是清单脏了。
+	// LazyQuotes 让解析器把裸引号当普通字符。
+	r.LazyQuotes = true
+
+	// 一行坏数据不该把整份清单拖下水:逐行读,坏行跳过,好行照用。
+	records := make([][]string, 0, len(kept))
+	for {
+		rec, err := r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil && len(rec) == 0 {
+			// 这行彻底读不出来,跳过继续
+			continue
+		}
+		if len(rec) > 0 {
+			records = append(records, rec)
+		}
+	}
+	if len(records) < 2 {
+		return nil, fmt.Errorf("解析节点 CSV 失败: 有效行不足")
 	}
 
 	header := records[0]
