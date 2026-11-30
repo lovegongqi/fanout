@@ -44,6 +44,21 @@
 取值 1-200（槽位号要塞进 `10.99.<槽位>` 网段）。出口列表计数改成「已用 / 上限」。
 顺带修了一处数据竞争（`pickEveryRegion` 解锁后才读 `m.maxSlots`）。
 
+### v1.4.5 — 清理 veth 残留的 udev 文件，防 /run 被塞满
+
+建隧道、换节点、重连都要建一对 veth 再删掉。veth 删了之后 udevd 不一定把
+`/run/udev/data/n<接口号>` 清掉，跑久了能攒几十万个小文件，把 /run 的
+空间和 inode 吃光，`ip netns add` 报 `No space left on device`，出口一条都建不起来。
+
+做法(思路来自上游 PR #35,同一问题):
+- 建 veth 时记下两端接口号(peer 移进 netns 之前读)
+- teardown 删完 veth 之后把残留文件一起删,**先等 `udevadm settle` 再删**
+- 启动时扫一遍清存量(`sweepUdevResidue`)
+
+**这台机器 2026-11-30 实测撞上**:21 条出口跑了两周多,残留 30 多万个文件,
+/run inode 用满,sshd 和面板全部无响应(TCP 能连但不回数据),只有 ping 通。
+外部救不回来,只能从 Oracle Cloud 控制台重启。
+
 ### 自更新指向 fork
 
 `updateRepo` 从 `const` 改成 `var`，CI 注入 `-X main.updateRepo=${GITHUB_REPOSITORY}`，
