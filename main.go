@@ -97,6 +97,16 @@ func main() {
 		log.Printf("已获取 %d 个节点", n)
 	}
 
+	// 清掉历史遗留的 udev 残留文件。
+	//
+	// 拆 veth 的时候不清这些文件，跑久了 /run/udev/data 会攒出几十万个小文件，
+	// 把 /run 的空间和 inode 吃光，之后 ip netns add 直接报
+	// "No space left on device"，出口一条都建不起来。存量在这里一次清掉，
+	// 之后靠 teardown 兜住增量。
+	if n := sweepUdevResidue(); n > 0 {
+		log.Printf("清掉 %d 个 udev 残留文件", n)
+	}
+
 	if n, err := mgr.restoreState(); err != nil {
 		log.Printf("恢复上次状态失败: %v", err)
 	} else if n > 0 {

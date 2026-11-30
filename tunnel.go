@@ -46,6 +46,12 @@ type Tunnel struct {
 	// 两边对不上，那个入站就掉成了没人认领的孤儿。
 	// 这个字段跟着状态一起落盘，重启后照着它把入站接回来。
 	prevHost string
+	// vethIdx / peerIdx 是这条隧道 veth 两端的接口号。
+	//
+	// 记下来是为了拆的时候把 udev 的残留文件一起清掉，见 cleanupUdevResidue。
+	// peer 端一旦移进 netns 就读不到接口号了，所以只能在移之前记。
+	vethIdx int
+	peerIdx int
 }
 
 // prevHostOf 读"换节点未收尾"标记。
@@ -154,9 +160,15 @@ func (t *Tunnel) setupNetns() error {
 	if err := run("ip", "link", "add", veth, "type", "veth", "peer", "name", peer); err != nil {
 		return err
 	}
+	// 记下两端的接口号：peer 移进 netns 之后宿主机就读不到了，
+	// 而拆的时候要靠它清掉 udev 残留文件。
+	vethIdx, peerIdx := vethIfindex(veth), vethIfindex(peer)
 	if err := run("ip", "link", "set", peer, "netns", ns); err != nil {
 		return err
 	}
+	t.mu.Lock()
+	t.vethIdx, t.peerIdx = vethIdx, peerIdx
+	t.mu.Unlock()
 	if err := run("ip", "addr", "add", sub+".1/30", "dev", veth); err != nil {
 		return err
 	}
@@ -214,8 +226,16 @@ func (t *Tunnel) teardownNetns() {
 	ns, sub := t.nsName(), t.subnet()
 	cidr := sub + ".0/30"
 	veth, _ := t.vethNames()
+	t.mu.Lock()
+	idx := []int{t.vethIdx, t.peerIdx}
+	t.vethIdx, t.peerIdx = 0, 0
+	t.mu.Unlock()
 	runQuiet("ip", "netns", "del", ns)
 	runQuiet("ip", "link", "del", veth)
+	// veth 删掉了，但它在 udev 里的缓存文件还在。不清的话跑久了
+	// /run/udev/data 会攒出几十万个小文件，把 /run 的空间和 inode 吃光，
+	// 之后 ip netns add 直接报 No space left on device，出口再也建不起来。
+	cleanupUdevResidue(idx...)
 	runQuiet("iptables", "-w", "5", "-t", "nat", "-D", "POSTROUTING", "-s", cidr, "-j", "MASQUERADE")
 	runQuiet("iptables", "-w", "5", "-D", "FORWARD", "-s", cidr, "-j", "ACCEPT")
 	runQuiet("iptables", "-w", "5", "-D", "FORWARD", "-d", cidr, "-j", "ACCEPT")
